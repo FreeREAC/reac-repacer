@@ -75,8 +75,11 @@ int rp_slot_write(uint8_t *f, size_t n, int slot, const int32_t v[12]);
  * low 16 bits). No other byte changes. */
 void rp_restamp(uint8_t *f, unsigned ctr);
 
-/* The rate-change mute: an audio frame of more than 18 bytes has every byte from
- * 18 to its end zeroed; any other frame keeps every byte. */
+/* The rate-change mute: every sample of the frame is zero, whatever its type, and an
+ * audio frame's bytes 18-49 too. A control frame keeps its control block: the link's
+ * commands go on through the mute. The end marker, and any residue after it, stay: a
+ * frame without its marker is not a REAC frame. A frame whose length is no legal width
+ * is zero from byte 50 to its end. */
 void rp_mute(uint8_t *f, size_t n);
 
 /* The concealment of a gap: makes the copy of the last frame one that may be sent

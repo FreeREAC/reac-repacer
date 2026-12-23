@@ -35,8 +35,9 @@ or limit moves turns the check red.
 - **fuzz_wire**: each reader takes exactly the frames its rule names and reads the field it names; a reader that
   declines a frame leaves what it would have written (the meter's counter, the copy reader's samples); the samples of
   a slot are the braid's, sign-extended from 24 bits, and are read only when the frame's width holds the slot.
-- **fuzz_egress**: the restamp writes the counter's low 16 bits at bytes 14-15 and no other byte; the mute zeroes an
-  audio frame of more than 18 bytes from byte 18 to its end and no other frame; the concealment makes a control frame
+- **fuzz_egress**: the restamp writes the counter's low 16 bits at bytes 14-15 and no other byte; the mute zeroes
+  every sample of any frame and the control block of an audio frame, and keeps the header, a command's control block and
+  the end marker; the concealment makes a control frame
   an audio frame, scales every sample toward zero by the gain and keeps the end marker; the gate lets the injectors write only
   into an audio frame whose width holds the slot; the writer writes each sample's low 24 bits at the braid's three
   bytes and no other byte, and nothing into a frame the gate declines.
@@ -86,7 +87,7 @@ by a seed too (`fuzz/checks.awk`): a check no input reaches is a property nobody
 | Harness | Reader lines | Covered | Lines no input reaches |
 | --- | ---: | ---: | --- |
 | wire | 82 | 82 | |
-| egress | 45 | 44 | `rp_frame_channels`'s refusal of a negative length: the pacer's frames have none (`fuzz_wire` reaches it) |
+| egress | 74 | 72 | `rp_frame_channels`'s refusal of a negative length: the pacer's frames have none (`fuzz_wire` reaches it); `rp_conceal`'s refusal of a frame of less than 18 bytes, which the forward reader never queues |
 | lock | 64 | 64 | |
 | uci | 55 | 55 | |
 

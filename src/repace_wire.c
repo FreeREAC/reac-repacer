@@ -145,10 +145,21 @@ void rp_restamp(uint8_t *f, unsigned ctr)
 	f[15] = (uint8_t)((ctr >> 8) & 0xff);
 }
 
+/* every sample of a frame of more than 50 bytes to 0; all of it, when its length is no
+ * legal width */
+static void silence(uint8_t *f, size_t n)
+{
+	int nch = rp_frame_channels((long)n);
+	memset(f + REAC_AUDIO_OFFSET, 0,
+	       nch < 0 ? n - REAC_AUDIO_OFFSET : (size_t)nch * REAC_UPSTREAM_BYTES_PER_CH);
+}
+
 void rp_mute(uint8_t *f, size_t n)
 {
 	if (n > 18 && is_audio(f))
-		memset(f + 18, 0, n - 18);
+		memset(f + 18, 0, (n < REAC_AUDIO_OFFSET ? n : REAC_AUDIO_OFFSET) - 18);
+	if (n > REAC_AUDIO_OFFSET)
+		silence(f, n);
 }
 
 void rp_conceal(uint8_t *f, size_t n, unsigned gain)
@@ -161,14 +172,9 @@ void rp_conceal(uint8_t *f, size_t n, unsigned gain)
 	}
 	if (gain >= RP_GAIN_ONE || n <= REAC_AUDIO_OFFSET)
 		return;
-	uint8_t *a = f + REAC_AUDIO_OFFSET;
 	int nch = rp_frame_channels((long)n);
-	if (nch < 0) {
-		memset(a, 0, n - REAC_AUDIO_OFFSET);
-		return;
-	}
-	if (gain == 0) {
-		memset(a, 0, (size_t)nch * REAC_UPSTREAM_BYTES_PER_CH);
+	if (nch < 0 || gain == 0) {
+		silence(f, n);
 		return;
 	}
 	for (int ch = 0; ch < nch; ch++) {
