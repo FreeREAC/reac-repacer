@@ -253,6 +253,10 @@ int main(int argc, char **argv)
 	egress("odd-width-3ch-slot-0", 0, 0x000e, v, 160, AUDIO, 0x000e);
 	egress("off-grid-200-slot-0", 0, 0x0010, v, 200, AUDIO, 0x0010);
 	egress("no-frame", 0, 0x000f, v, 0, AUDIO, 0);
+	/* the counter's high half is the concealment's gain, 0x8000 = as it was */
+	egress("s0808-audio-conceal-half", 0, 0x40000011, v, 340, AUDIO, 0x0011);
+	egress("s0808-audio-conceal-over", 0, 0x80010012, v, 340, AUDIO, 0x0012);
+	egress("s1608-ctrl-conceal-full", 0, 0x80000013, v, 628, CTRL_CDEA, 0x0113);
 	put("egress", "header-cut", (const uint8_t *)"\x02\x34\x12", 3);
 
 	/* fuzz_lock: the rate is 0 44100, 1 48000, 2 96000, 3 88200, 4 none */

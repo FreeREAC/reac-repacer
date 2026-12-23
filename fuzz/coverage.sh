@@ -43,7 +43,7 @@ funcs() {
 		rp_ds_accept rp_meter_counter rp_counter rp_frame_channels rp_copy_untag rp_slot_width \
 		rp_slot_read ;;
 	egress) echo src/repace_wire.c :: is_audio rp_frame_channels rp_slot_width rp_slot_write \
-		rp_restamp rp_mute ;;
+		rp_restamp rp_mute rp_conceal ;;
 	lock) echo src/repace_conf.c :: std_period is_sep field digits rp_lock_lookup ;;
 	uci) echo src/repace_conf.c :: rp_uci_int rp_hot_clamp ;;
 	*) echo "coverage.sh: no function list for harness '$1'" >&2; exit 2 ;;
