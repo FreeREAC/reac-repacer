@@ -4,6 +4,8 @@
 # The tests include tools/reac_repacer.c directly (its inject paths are static
 # and driven off file-scope state), so they carry the daemon's own dependencies.
 
+python3 = find_program('python3')
+
 test_inject = executable('test-inject',
   'test_inject.c',
   dependencies : repacer_deps,
@@ -28,6 +30,12 @@ test_etf_clock = executable('test-etf-clock',
   install : false)
 test('etf-clock-set', test_etf_clock)
 
+# The whole program: a depth set live, and then a change of the sample rate.
+live_depth = files('live_depth.py')
+test('live-depth', python3,
+  args : [live_depth, reac_repacer_exe],
+  timeout : 90)
+
 test_plc = executable('test-plc',
   'test_plc.c',
   dependencies : repacer_deps,
@@ -41,7 +49,6 @@ test_conf = executable('test-conf',
 test('conf-readers', test_conf)
 
 # The README carries pitch + install; the build steps live in BUILDING.md.
-python3 = find_program('python3')
 readme_no_build = files('readme_no_build.py')
 test('readme-no-build-command', python3,
   args : [readme_no_build, meson.project_source_root() / 'README.md'])
