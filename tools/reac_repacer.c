@@ -510,7 +510,7 @@ static void ds_emit_one(struct stream *s) {
 	int occ = (int)((tail - head) & RING_MASK);
 	if (occ <= 0) {
 		s->n_underrun++;
-		if (s->have_last) {
+		if (g_plc && s->have_last) {   /* --no-plc: the slot stays empty */
 			memcpy(s->plc_buf, s->slot_buf[s->last_idx], s->slot_len[s->last_idx]);
 			rp_restamp(s->plc_buf, s->emit_ctr);
 			if (g_mute_until && ns_now() < g_mute_until)
@@ -682,7 +682,7 @@ static int pace_one(struct stream *s, int *active, int eq_floor, int eq_done, in
 	 * counter and read as 65535 lost frames at the slave). */
 	if (occ <= 0) {
 		s->n_underrun++;
-		if (s->have_last) {
+		if (g_plc && s->have_last) {   /* --no-plc: the slot stays empty */
 			memcpy(s->plc_buf, s->slot_buf[s->last_idx], s->slot_len[s->last_idx]);
 			rp_restamp(s->plc_buf, s->emit_ctr);
 			if (g_mute_until && ns_now() < g_mute_until)
