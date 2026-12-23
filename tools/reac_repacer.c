@@ -659,6 +659,13 @@ static void lock_save(long period_ns) {
 }
 
 /* recompute the per-port window sizes that depend on the slot period */
+/* local mode: idle at prefill = the max-latency budget; absorb bursts up to 2x */
+static int occ_cap_for(int prefill) {
+	int cap = prefill * 2;
+	if (cap > RING_SZ - 64) cap = RING_SZ - 64;
+	return cap < 8 ? 8 : cap;
+}
+
 static void stream_resize(struct stream *s, long period_ns, int prefill) {
 	s->edit_win = (int)(1.0e9 / (double)period_ns); if (s->edit_win < 1000) s->edit_win = 1000;
 	s->t_floor = (int)((long long)g_adapt_min_ms * 1000000 / period_ns); if (s->t_floor < 4) s->t_floor = 4;
@@ -667,11 +674,7 @@ static void stream_resize(struct stream *s, long period_ns, int prefill) {
 	s->prefill = prefill;
 	s->occ_ema = (double)prefill;
 	s->started = 0;          /* re-arm per-port activation (prefill before emitting) */
-	if (g_clock_local) {     /* local mode: idle at prefill = the max-latency budget; absorb bursts up to 2x */
-		s->occ_cap = prefill * 2;
-		if (s->occ_cap > RING_SZ - 64) s->occ_cap = RING_SZ - 64;
-		if (s->occ_cap < 8) s->occ_cap = 8;
-	}
+	if (g_clock_local) s->occ_cap = occ_cap_for(prefill);
 }
 
 /* one port's emit for this tick. The frozen shared clock owns the cadence; here we
@@ -841,7 +844,11 @@ static void apply_hot_params(struct pacer_live *L, const struct rp_hot *in) {
 	int new_pf = (int)((long long)p.prefill_ms * 1000000 / L->period_ns);
 	if (new_pf < 1) new_pf = 1;
 	if (new_pf > RING_SZ - 65) new_pf = RING_SZ - 65;
-	if (n_streams > 0 && new_pf > streams[0].occ_cap - 1) new_pf = streams[0].occ_cap - 1;
+	/* A deeper ring keeps its room for a burst: at the old ceiling the next one would lose
+	 * frames. A shallower one keeps the old ceiling, or what is above the new one would be
+	 * lost before the walk has drained it. */
+	for (int i = 0; i < n_streams; i++)
+		if (occ_cap_for(new_pf) > streams[i].occ_cap) streams[i].occ_cap = occ_cap_for(new_pf);
 	int old_pf = *L->prefill;
 	L->prefill_ms = p.prefill_ms;
 	*L->prefill = new_pf;
@@ -1248,11 +1255,7 @@ int main(int argc, char **argv) {
 		s->slot_len = calloc(RING_SZ, sizeof(uint16_t));
 		if (!s->slot_buf || !s->slot_len) { perror("calloc"); return 1; }
 		s->occ_cap = RING_SZ - 64;        /* runaway safety only (wifi mode) */
-		if (g_clock_local) {              /* local mode: idle at prefill = the max-latency budget; absorb bursts up to 2x */
-			s->occ_cap = prefill * 2;
-			if (s->occ_cap > RING_SZ - 64) s->occ_cap = RING_SZ - 64;
-			if (s->occ_cap < 8) s->occ_cap = 8;
-		}
+		if (g_clock_local) s->occ_cap = occ_cap_for(prefill);
 		s->last_in = 0;
 		if (open_iface(s->in_name, &s->IN) || open_iface(s->out_name, &s->OUT)) return 1;
 		stream_resize(s, period_ns, prefill);
@@ -1743,7 +1746,7 @@ int main(int argc, char **argv) {
 				rate_chg = 0; period_ns = (long)(1.0e9 / in_pps + 0.5); period = (double)period_ns;  /* emit at the MEASURED rate of the new family (cand only DETECTS the change) */
 				base_per = (double)period_ns; dl_carry = 0.0;
 				clk_act = 0; met_n0 = 0; met_ns = 0; met_mx = met_my = met_c = met_m2 = 0;   /* wired meter: re-anchor at the new rate */
-				prefill = (int)((long long)prefill_ms * 1000000 / period_ns);
+				prefill = (int)((long long)live.prefill_ms * 1000000 / period_ns);   /* the depth that is set now, not the one of the start */
 				if (prefill < 1) prefill = 1;
 				if (prefill > RING_SZ - 65) prefill = RING_SZ - 65;   /* clamp to occ_cap-1 (rx drops at occ_cap) so the prefill barrier is always satisfiable */
 				bias_ppm = 0; servo_integ = 0; servo_div = 0;
