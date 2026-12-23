@@ -22,6 +22,12 @@ test_retarget = executable('test-retarget',
   install : false)
 test('hot-retarget', test_retarget)
 
+test_plc = executable('test-plc',
+  'test_plc.c',
+  dependencies : repacer_deps,
+  install : false)
+test('gap-concealment', test_plc)
+
 test_conf = executable('test-conf',
   'test_conf.c',
   dependencies : repace_dep,
