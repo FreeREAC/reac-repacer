@@ -174,6 +174,8 @@ static int g_adapt_margin = 20;     /* keep the occ low-water-mark this many slo
 static int g_adapt_min_ms  = 6;     /* floor latency when shrinking */
 static int g_adapt_max_ms  = 120;   /* ceiling latency when growing */
 static int g_plc = 1;               /* gap concealment: repeat last frame (next counter) on underrun */
+#define PLC_PACKETS 200u            /* a gap repeats for this long, getting quieter, then is silent:
+                                     * 50 ms at 4000 frames/s */
 static int g_reclaim;               /* opt-in: actively shrink latency (drops -> clicks). Default grow-only. */
 static int g_pll;                   /* glacial frequency-lock: converge BASE period to null occ drift */
 /* The PLL: a HOLD-then-correct frequency lock. The emit period (= the stagebox's recovered
@@ -263,7 +265,7 @@ struct stream {
 	int occ_cap;                    /* runaway safety only */
 
 	/* counters */
-	unsigned long long n_rx, n_tx, n_drop_full, n_underrun, n_txerr, n_ret, n_reterr, n_ctrl, n_plc, n_skip, n_hold;
+	unsigned long long n_rx, n_tx, n_drop_full, n_underrun, n_txerr, n_ret, n_reterr, n_ctrl, n_plc, n_silent, n_skip, n_hold;
 	unsigned long long g_in_frames; /* every accepted input frame, for rate detection */
 	unsigned long long last_in;     /* for continuous rate detection */
 
@@ -275,6 +277,7 @@ struct stream {
 	int started, prefill;           /* per-port activation: detect input, then prefill, then emit */
 	double occ_ema;                 /* smoothed occupancy -- the drain servo's input */
 	unsigned emit_ctr; int last_idx, have_last;
+	unsigned plc_run;               /* repeats sent in this gap, up to PLC_PACKETS */
 	uint8_t plc_buf[SLOT_SZ];
 
 	pthread_t rx_th, ret_th;
@@ -503,39 +506,6 @@ static void *clk_meter(void *arg) {
 	}
 	close(fd); return NULL;
 }
-/* one emission with pace_one's exact semantics (counter restamp, mute, inject, PLC) */
-static void ds_emit_one(struct stream *s) __attribute__((unused));
-static void ds_emit_one(struct stream *s) {
-	unsigned head = s->r_head, tail = __atomic_load_n(&s->r_tail, __ATOMIC_ACQUIRE);
-	int occ = (int)((tail - head) & RING_MASK);
-	if (occ <= 0) {
-		s->n_underrun++;
-		if (g_plc && s->have_last) {   /* --no-plc: the slot stays empty */
-			memcpy(s->plc_buf, s->slot_buf[s->last_idx], s->slot_len[s->last_idx]);
-			rp_restamp(s->plc_buf, s->emit_ctr);
-			if (g_mute_until && ns_now() < g_mute_until)
-				rp_mute(s->plc_buf, s->slot_len[s->last_idx]);
-			if (g_inj_slot >= 0 && s == &streams[0]) inj_sine(s->plc_buf, s->slot_len[s->last_idx]);
-			if (g_cp_dst >= 0 && s == &streams[0]) inj_copy(s->plc_buf, s->slot_len[s->last_idx]);
-			if (tx(s->OUT.fd, s->plc_buf, s->slot_len[s->last_idx], &s->OUT.tx) < 0) s->n_txerr++;
-			else s->n_plc++;
-			s->emit_ctr = (s->emit_ctr + 1) & 0xFFFF;
-		}
-		return;
-	}
-	uint8_t *f = s->slot_buf[head];
-	if (!s->have_last) s->emit_ctr = rp_counter(f);
-	rp_restamp(f, s->emit_ctr);
-	if (g_mute_until && ns_now() < g_mute_until)
-		rp_mute(f, s->slot_len[head]);
-	if (g_inj_slot >= 0 && s == &streams[0]) inj_sine(f, s->slot_len[head]);
-	if (g_cp_dst >= 0 && s == &streams[0]) inj_copy(f, s->slot_len[head]);
-	if (tx(s->OUT.fd, f, s->slot_len[head], &s->OUT.tx) < 0) s->n_txerr++;
-	s->last_idx = (int)head; s->have_last = 1;
-	__atomic_store_n(&s->r_head, (head + 1) & RING_MASK, __ATOMIC_RELEASE); s->n_tx++;
-	s->emit_ctr = (s->emit_ctr + 1) & 0xFFFF;
-}
-
 static int g_ds_cpu = -1;            /* pin the slot-grid listener to the RT core (set from --cpu) */
 static volatile long long g_ds_tns;  /* arrival time of the latest downstream frame (the desk's slot grid) */
 /* slot-grid listener: pure trigger-emission was tried and REJECTED on the rig -- it
@@ -679,18 +649,27 @@ static int pace_one(struct stream *s, int *active, int eq_floor, int eq_done, in
 	 * loop), never by dropping or holding frames -- so a clean signal is never clicked.
 	 * Here we just emit the next frame in sequence, or conceal a genuine underrun by
 	 * repeating the last frame under the next counter (a verbatim repeat would reuse a
-	 * counter and read as 65535 lost frames at the slave). */
+	 * counter and read as 65535 lost frames at the slave).
+	 *
+	 * A REPEAT IS FOR A GAP, NOT FOR A SOURCE THAT HAS GONE. The same 12 samples for ever
+	 * are a steady tone, so the repeats fade over PLC_PACKETS and the frames after them are
+	 * silence, one a slot under the next counter: the stagebox keeps its clock and hears
+	 * nothing. The first real frame goes out as it came. */
 	if (occ <= 0) {
 		s->n_underrun++;
 		if (g_plc && s->have_last) {   /* --no-plc: the slot stays empty */
+			unsigned gain = (PLC_PACKETS - s->plc_run) * RP_GAIN_ONE / PLC_PACKETS;
 			memcpy(s->plc_buf, s->slot_buf[s->last_idx], s->slot_len[s->last_idx]);
+			rp_conceal(s->plc_buf, s->slot_len[s->last_idx], gain);
 			rp_restamp(s->plc_buf, s->emit_ctr);
 			if (g_mute_until && ns_now() < g_mute_until)
 				rp_mute(s->plc_buf, s->slot_len[s->last_idx]);
 			if (g_inj_slot >= 0 && s == &streams[0]) inj_sine(s->plc_buf, s->slot_len[s->last_idx]);
 			if (g_cp_dst >= 0 && s == &streams[0]) inj_copy(s->plc_buf, s->slot_len[s->last_idx]);
 			if (tx(s->OUT.fd, s->plc_buf, s->slot_len[s->last_idx], &s->OUT.tx) < 0) s->n_txerr++;
-			else s->n_plc++;
+			else if (gain) s->n_plc++;
+			else s->n_silent++;
+			if (gain) s->plc_run++;
 			s->emit_ctr = (s->emit_ctr + 1) & 0xFFFF;
 		}
 	} else {
@@ -702,7 +681,7 @@ static int pace_one(struct stream *s, int *active, int eq_floor, int eq_done, in
 		if (g_inj_slot >= 0 && s == &streams[0]) inj_sine(f, s->slot_len[head]);
 		if (g_cp_dst >= 0 && s == &streams[0]) inj_copy(f, s->slot_len[head]);
 		if (tx(s->OUT.fd, f, s->slot_len[head], &s->OUT.tx) < 0) s->n_txerr++;
-		s->last_idx = (int)head; s->have_last = 1;
+		s->last_idx = (int)head; s->have_last = 1; s->plc_run = 0;
 		__atomic_store_n(&s->r_head, (head + 1) & RING_MASK, __ATOMIC_RELEASE); s->n_tx++;
 		s->emit_ctr = (s->emit_ctr + 1) & 0xFFFF;
 	}
@@ -962,6 +941,7 @@ static int repacer_get_cb(struct ubus_context *ctx, struct ubus_object *obj,
 		blobmsg_add_u64(&g_ubus_b, "tx", s->n_tx);
 		blobmsg_add_u64(&g_ubus_b, "underrun", s->n_underrun);
 		blobmsg_add_u64(&g_ubus_b, "plc", s->n_plc);
+		blobmsg_add_u64(&g_ubus_b, "silent", s->n_silent);
 		blobmsg_close_table(&g_ubus_b, t);
 	}
 	blobmsg_close_array(&g_ubus_b, a);
@@ -1832,9 +1812,9 @@ int main(int argc, char **argv) {
 				struct stream *s = &streams[i];
 				unsigned head = s->r_head, tail = __atomic_load_n(&s->r_tail, __ATOMIC_ACQUIRE);
 				int occ = (int)((tail - head) & RING_MASK);
-				fprintf(stderr, " | %s occ=%d(%dms) tgt=%d under=%llu plc=%llu rx=%llu",
+				fprintf(stderr, " | %s occ=%d(%dms) tgt=%d under=%llu plc=%llu silent=%llu rx=%llu",
 				        s->out_name, occ, (int)((long long)occ * period_ns / 1000000), s->target,
-				        s->n_underrun, s->n_plc, s->n_rx);
+				        s->n_underrun, s->n_plc, s->n_silent, s->n_rx);
 			}
 			fprintf(stderr, "\n");
 			last = now;

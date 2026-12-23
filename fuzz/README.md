@@ -26,7 +26,7 @@ or limit moves turns the check red.
 | Harness | Reader | Input |
 | --- | --- | --- |
 | `fuzz_wire` | every reader of a frame off the wire: the forward reader (`rp_fwd_class`), the return relay (`rp_ret_accept`), the downstream listener (`rp_ds_accept`), the clock meter (`rp_meter_counter`), the pacer's counter seed (`rp_counter`), the width rule (`rp_frame_channels`), and the inject-copy reader (`rp_copy_untag`, then `rp_slot_read`) | one byte (bit 0 `--bcast-only`, the rest the slot plus 2), then the frame, cut to the 1600 bytes the daemon's receive buffer holds |
-| `fuzz_egress` | every write into a frame the pacer emits: the counter restamp (`rp_restamp`), the rate-change mute (`rp_mute`), the injectors' gate (`rp_slot_width`) and writer (`rp_slot_write`) | the slot plus 2, the counter, 12 samples, then the frame |
+| `fuzz_egress` | every write into a frame the pacer emits: the counter restamp (`rp_restamp`), the rate-change mute (`rp_mute`), the concealment of a gap (`rp_conceal`), the injectors' gate (`rp_slot_width`) and writer (`rp_slot_write`) | the slot plus 2, the counter (its high half the gain), 12 samples, then the frame |
 | `fuzz_lock` | `rp_lock_lookup`, the warm-start lock (`/etc/reac-repacer.lock`) | the rate, the port name, then the file |
 | `fuzz_uci` | `rp_uci_int` on the five hot parameters' `uci get` replies, then `rp_hot_clamp`, as the SIGHUP path stages them | the ring, then each parameter's running value and reply |
 
@@ -36,7 +36,8 @@ or limit moves turns the check red.
   declines a frame leaves what it would have written (the meter's counter, the copy reader's samples); the samples of
   a slot are the braid's, sign-extended from 24 bits, and are read only when the frame's width holds the slot.
 - **fuzz_egress**: the restamp writes the counter's low 16 bits at bytes 14-15 and no other byte; the mute zeroes an
-  audio frame of more than 18 bytes from byte 18 to its end and no other frame; the gate lets the injectors write only
+  audio frame of more than 18 bytes from byte 18 to its end and no other frame; the concealment makes a control frame
+  an audio frame, scales every sample toward zero by the gain and keeps the end marker; the gate lets the injectors write only
   into an audio frame whose width holds the slot; the writer writes each sample's low 24 bits at the braid's three
   bytes and no other byte, and nothing into a frame the gate declines.
 - **fuzz_lock**: no_overread (the file with `0` after it and with a space after it gives one answer) and lookup (the

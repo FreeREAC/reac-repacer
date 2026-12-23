@@ -79,4 +79,14 @@ void rp_restamp(uint8_t *f, unsigned ctr);
  * 18 to its end zeroed; any other frame keeps every byte. */
 void rp_mute(uint8_t *f, size_t n);
 
+/* The concealment of a gap: makes the copy of the last frame one that may be sent
+ * again, `gain` / RP_GAIN_ONE as loud. A control frame becomes an audio frame, its
+ * type 00 00 and its control block (bytes 18-49) zero: a command is sent once. Each
+ * sample is scaled toward zero, so gain 0 is silence; at RP_GAIN_ONE or more the
+ * audio is as it was. The end marker, and any residue after it, stay. A frame whose
+ * length is no legal width has no samples to scale: below full gain every byte from
+ * 50 on is zero. A frame of less than 18 bytes is left alone. */
+#define RP_GAIN_ONE 32768u
+void rp_conceal(uint8_t *f, size_t n, unsigned gain);
+
 #endif /* REPACE_WIRE_H */
