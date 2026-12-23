@@ -18,7 +18,9 @@
  *   - the first real frame after a gap goes out as it came, and the next gap starts at
  *     full level again;
  *   - with --no-plc an underrun sends nothing and the output counter stays, so the next
- *     real frame continues the sequence the receiver last saw.
+ *     real frame continues the sequence the receiver last saw;
+ *   - in the mute of a rate change every frame that goes out is silent, one that carries a
+ *     command too, and each is still whole to its end marker with its command as it came.
  */
 
 #define sendto test_sendto
@@ -198,12 +200,41 @@ static void test_no_plc_leaves_the_slot_empty(void)
 	CHK(s->emit_ctr == 100);
 }
 
+static void test_rate_change_mute(void)
+{
+	put_frame(1, 0, 0, 4000000);
+	put_frame(2, 0xcd, 0xea, 4000000);
+	struct stream *s = dry_port();
+	g_mute_until = ns_now() + 60 * 1000000000LL;
+	s->r_tail = 3;
+
+	tick(s);                                   /* an audio frame */
+	CHK(loudest() == 0);
+	CHK(whole());
+
+	tick(s);                                   /* a command, with its 12 samples */
+	CHK(memcmp(g_out + 16, g_slots[2] + 16, REAC_AUDIO_OFFSET - 16) == 0);
+	CHK(g_out[16] == 0xcd);
+	CHK(whole());
+	int heard = 0;
+	for (int b = REAC_AUDIO_OFFSET; b < LEN - 2; b++)
+		if (g_out[b]) heard++;
+	CHK(heard == 0);
+
+	s->last_idx = 1;                           /* and a gap in the mute */
+	tick(s);
+	CHK(loudest() == 0);
+	CHK(whole());
+	g_mute_until = 0;
+}
+
 int main(void)
 {
 	test_gap_fades_to_silence();
 	test_control_frame_is_not_repeated();
 	test_real_frame_ends_the_gap();
 	test_no_plc_leaves_the_slot_empty();
+	test_rate_change_mute();
 	if (fails) { fprintf(stderr, "test_plc: %d failure(s)\n", fails); return 1; }
 	printf("test_plc: ok\n");
 	return 0;

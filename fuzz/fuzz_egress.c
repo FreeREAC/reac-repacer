@@ -19,8 +19,9 @@
  * expected frame is the harness's own, from the frame as fuzz/fuzz.h lays it out:
  *   restamp  the frame carries the counter's low 16 bits at bytes 14-15,
  *            little-endian, and every other byte as it was
- *   mute     an audio frame of more than 18 bytes is zero from byte 18 to its end,
- *            with bytes 0-17 as they were; any other frame is as it was
+ *   mute     every sample is zero, and bytes 18-49 of an audio frame; the header, the
+ *            control block of any other frame and the bytes after the samples stay; a
+ *            frame of no legal width is zero from byte 50 on
  *   conceal  the frame is an audio frame with bytes 0-15 as they were; a control
  *            block is zero; each sample is scaled toward zero by the gain; the bytes
  *            after the samples stay; a frame of no legal width is silent below full
@@ -68,22 +69,33 @@ static __attribute__((noinline)) void check_mute(const uint8_t *f, size_t n)
 {
 	uint8_t *c = fuzz_dup(f, n);
 	rp_mute(c, n);
-	int muted = n > 18 && w_is_audio(f);
-	size_t keep = muted ? 18 : n;
-	/* The bytes the mute keeps: the first 18 of an audio frame, all of any other.
-	 * contract: include/repace_wire.h:78-79
-	 * mutant: src/repace_wire.c:150 `n > 18 && is_audio(f)` -> `n > 18`
+	size_t head = n < W_AUDIO ? n : W_AUDIO;
+	size_t keep = n > 18 && w_is_audio(f) ? 18 : head;
+	int nch = w_width((long)n);
+	size_t tail = nch < 0 ? n : W_AUDIO + (size_t)nch * W_PER_CH;
+	/* The header, and the control block of a frame that is not audio, are as they were.
+	 * contract: include/repace_wire.h:78-82
+	 * mutant: src/repace_wire.c:159 `n > 18 && is_audio(f)` -> `n > 18`
 	 * input: s1608-ctrl-cdea
-	 * mutant: src/repace_wire.c:151 `memset(f + 18, 0, n - 18)` -> `memset(f + 14, 0, n - 14)`
+	 * mutant: src/repace_wire.c:160 `memset(f + 18, 0,` -> `memset(f + 17, 1,`
 	 * input: s0808-audio-ctr-1234 */
 	if (memcmp(c, f, keep) != 0)
 		abort();
-	for (size_t i = keep; i < n; i++) {
-		/* An audio frame is zero from byte 18 to its end.
-		 * mutant: src/repace_wire.c:150 `n > 18` -> `n > 50`
+	/* What follows the samples, the end marker and any residue, is as it was.
+	 * mutant: src/repace_wire.c:162 `silence(f, n)` -> `memset(f + REAC_AUDIO_OFFSET, 0, n - REAC_AUDIO_OFFSET)`
+	 * input: s1608-ctrl-cdea
+	 * mutant: src/repace_wire.c:154 `REAC_UPSTREAM_BYTES_PER_CH` -> `REAC_UPSTREAM_BYTES_PER_CH + 2`
+	 * input: s1608-audio-residue-slot-15 */
+	if (memcmp(c + tail, f + tail, n - tail) != 0)
+		abort();
+	for (size_t i = keep; i < tail; i++) {
+		/* Everything between them is zero, in a frame that carries a command too.
+		 * mutant: src/repace_wire.c:161 `n > REAC_AUDIO_OFFSET` -> `n > REAC_AUDIO_OFFSET && is_audio(f)`
+		 * input: s1608-ctrl-cdea
+		 * mutant: src/repace_wire.c:159 `n > 18` -> `n > 50`
 		 * input: audio-19
-		 * mutant: src/repace_wire.c:151 `n - 18` -> `n - 20`
-		 * input: s0808-audio-ctr-1234 */
+		 * mutant: src/repace_wire.c:154 `nch < 0 ? n - REAC_AUDIO_OFFSET` -> `nch < 0 ? 0`
+		 * input: off-grid-200-slot-0 */
 		if (c[i] != 0)
 			abort();
 	}
@@ -107,24 +119,24 @@ static __attribute__((noinline)) void check_conceal(const uint8_t *f, size_t n, 
 	uint8_t *c = fuzz_dup(f, n);
 	rp_conceal(c, n, gain);
 	/* An audio frame is sent as an audio frame, whatever it repeats.
-	 * contract: include/repace_wire.h:82-88
-	 * mutant: src/repace_wire.c:159 `f[16] = f[17] = 0;` -> `f[16] = 0;`
+	 * contract: include/repace_wire.h:85-91
+	 * mutant: src/repace_wire.c:170 `f[16] = f[17] = 0;` -> `f[16] = 0;`
 	 * input: s1608-ctrl-cdea
-	 * mutant: src/repace_wire.c:158 `!is_audio(f)` -> `0`
+	 * mutant: src/repace_wire.c:169 `!is_audio(f)` -> `0`
 	 * input: s1608-ctrl-cdea */
 	if (c[16] != 0 || c[17] != 0)
 		abort();
 	/* The header before the type is as it was.
-	 * mutant: src/repace_wire.c:159 `f[16] = f[17] = 0;` -> `f[15] = f[16] = f[17] = 0;`
+	 * mutant: src/repace_wire.c:170 `f[16] = f[17] = 0;` -> `f[15] = f[16] = f[17] = 0;`
 	 * input: s1608-ctrl-conceal-full */
 	if (memcmp(c, f, 16) != 0)
 		abort();
 	size_t head = n < W_AUDIO ? n : W_AUDIO;
 	for (size_t i = 18; i < head; i++) {
 		/* A control block goes with its type; an audio frame keeps its own.
-		 * mutant: src/repace_wire.c:160 `f + 18, 0` -> `f + 19, 0`
+		 * mutant: src/repace_wire.c:171 `f + 18, 0` -> `f + 19, 0`
 		 * input: s1608-ctrl-cdea
-		 * mutant: src/repace_wire.c:158 `!is_audio(f)` -> `1`
+		 * mutant: src/repace_wire.c:169 `!is_audio(f)` -> `1`
 		 * input: s0808-audio-ctr-1234 */
 		if (c[i] != (w_is_audio(f) ? f[i] : 0))
 			abort();
@@ -132,7 +144,7 @@ static __attribute__((noinline)) void check_conceal(const uint8_t *f, size_t n, 
 	int nch = w_width((long)n);
 	if (gain >= 32768 || n <= W_AUDIO) {
 		/* At full gain the audio is as it was.
-		 * mutant: src/repace_wire.c:162 `gain >= RP_GAIN_ONE` -> `gain > RP_GAIN_ONE + 1`
+		 * mutant: src/repace_wire.c:173 `gain >= RP_GAIN_ONE` -> `gain > RP_GAIN_ONE + 1`
 		 * input: s0808-audio-conceal-over */
 		if (n > W_AUDIO && memcmp(c + W_AUDIO, f + W_AUDIO, n - W_AUDIO) != 0)
 			abort();
@@ -141,13 +153,13 @@ static __attribute__((noinline)) void check_conceal(const uint8_t *f, size_t n, 
 	}
 	size_t tail = nch < 0 ? n : W_AUDIO + (size_t)nch * W_PER_CH;
 	/* What follows the samples, the end marker and any residue, is as it was.
-	 * mutant: src/repace_wire.c:171 `REAC_UPSTREAM_BYTES_PER_CH` -> `REAC_UPSTREAM_BYTES_PER_CH + 2`
+	 * mutant: src/repace_wire.c:177 `silence(f, n)` -> `memset(f + REAC_AUDIO_OFFSET, 0, n - REAC_AUDIO_OFFSET)`
 	 * input: s1608-audio-residue-slot-15 */
 	if (memcmp(c + tail, f + tail, n - tail) != 0)
 		abort();
 	for (size_t i = W_AUDIO; nch < 0 && i < n; i++) {
 		/* A frame with no legal width is silent below full gain.
-		 * mutant: src/repace_wire.c:167 `n - REAC_AUDIO_OFFSET` -> `n - REAC_AUDIO_OFFSET - 1`
+		 * mutant: src/repace_wire.c:176 `nch < 0 || gain == 0` -> `nch >= 0 && gain == 0`
 		 * input: off-grid-200-slot-0 */
 		if (c[i] != 0)
 			abort();
@@ -156,9 +168,9 @@ static __attribute__((noinline)) void check_conceal(const uint8_t *f, size_t n, 
 		for (int s = 0; s < W_SAMPLES; s++) {
 			int64_t want = (int64_t)w_get(f, s, ch, nch) * gain / 32768;
 			/* Each sample is scaled toward zero; the reader of the harness reads it.
-			 * mutant: src/repace_wire.c:178 `* gain / RP_GAIN_ONE` -> `* gain >> 15`
+			 * mutant: src/repace_wire.c:184 `* gain / RP_GAIN_ONE` -> `* gain >> 15`
 			 * input: s0808-audio-conceal-half
-			 * mutant: src/repace_wire.c:171 `(size_t)nch * REAC_UPSTREAM_BYTES_PER_CH` -> `36`
+			 * mutant: src/repace_wire.c:177 `silence(f, n)` -> `silence(f, n - 36)`
 			 * input: s0808-audio-ctr-1234 */
 			if (w_get(c, s, ch, nch) != want)
 				abort();
