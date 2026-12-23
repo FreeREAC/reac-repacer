@@ -530,6 +530,23 @@ static void *ds_pacer(void *arg) {
 	return NULL;
 }
 
+/* ---- when a slot leaves ------------------------------------------------------------ */
+
+static void slot_clock_start(void) {
+	struct timespec ta, tm; clock_gettime(CLOCK_TAI, &ta); clock_gettime(CLOCK_MONOTONIC, &tm);
+	g_tai_off = (ta.tv_sec - tm.tv_sec) * 1000000000LL + (ta.tv_nsec - tm.tv_nsec);
+}
+
+/* Sleep until this slot's frames are to be handed down. Returns the launch time they carry
+ * (CLOCK_TAI), or 0 when they leave at once. */
+static long long slot_wait(long long deadline, const struct stream *s, int n) {
+	(void)s; (void)n;
+	long long wake = g_etf ? deadline - g_etf_lead_ns : deadline;   /* ETF: wake loose, kernel times the egress */
+	struct timespec d = { wake / 1000000000LL, wake % 1000000000LL };
+	clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &d, NULL);
+	return g_etf ? deadline + g_tai_off : 0;
+}
+
 static long nearest_std_pps(double pps) {
 	static const long t[] = { 3675, 4000, 8000 };   /* 44.1 / 48 / 96 kHz */
 	long best = t[0]; double bd = 1e18;
@@ -1402,8 +1419,7 @@ int main(int argc, char **argv) {
 	        eq_floor, (int)((long long)eq_floor * period_ns / 1000000));
 
 	long long deadline = ns_now() + period_ns; double period = (double)period_ns;
-	if (g_etf) { struct timespec ta, tm; clock_gettime(CLOCK_TAI, &ta); clock_gettime(CLOCK_MONOTONIC, &tm);
-	            g_tai_off = (ta.tv_sec - tm.tv_sec) * 1000000000LL + (ta.tv_nsec - tm.tv_nsec); }
+	slot_clock_start();
 	long long last = ns_now();
 	/* wired-clock state (--clock-source local): base_per is the emit base period as a DOUBLE
 	 * (sub-ns rate resolution: 1 ns of period at 96 k is 8 ppm -- integer ns alone quantizes the
@@ -1464,10 +1480,7 @@ int main(int argc, char **argv) {
 	int applied_uci_gen = uci_reconf_gen;
 
 	while (running) {
-		long long wake = g_etf ? deadline - g_etf_lead_ns : deadline;   /* ETF: wake loose, kernel times the egress */
-		struct timespec d = { wake / 1000000000LL, wake % 1000000000LL };
-		clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &d, NULL);
-		g_cur_txtime = g_etf ? deadline + g_tai_off : 0;
+		g_cur_txtime = slot_wait(deadline, streams, n_streams);
 
 		/* emit every port on this shared tick. Pre eq_done shallow ports DEFER to the common
 		 * floor; post eq_done a late/idle hot-joiner gates on the peers' live running depth so it

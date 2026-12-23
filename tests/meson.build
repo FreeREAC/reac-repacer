@@ -22,6 +22,12 @@ test_retarget = executable('test-retarget',
   install : false)
 test('hot-retarget', test_retarget)
 
+test_etf_clock = executable('test-etf-clock',
+  'test_etf_clock.c',
+  dependencies : repacer_deps,
+  install : false)
+test('etf-clock-set', test_etf_clock)
+
 test_plc = executable('test-plc',
   'test_plc.c',
   dependencies : repacer_deps,
