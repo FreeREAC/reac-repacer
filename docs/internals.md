@@ -22,10 +22,10 @@ It is not byte-transparent, though, and two places rely on that:
 
 - every emitted frame gets its **16-bit counter (bytes 14–15) re-stamped** from the
   daemon's own monotonic `emit_ctr`, so the output is one contiguous sequence even
-  though the input had holes (`tools/reac_repacer.c:703-712`). A counter
+  though the input had holes (`pace_one` in `tools/reac_repacer.c`). A counter
   discontinuity seen downstream of the re-pacer did not come from the wire.
 - **bytes 16–17 are read** to classify a frame as control vs audio
-  (`tools/reac_repacer.c:428`), because control frames occupy counter slots and
+  (`rp_fwd_class`, called by `fwd_rx`), because control frames occupy counter slots and
   must ride the same cadence rather than jump ahead of it.
 
 See "Gap concealment" below for the third case, where the daemon emits a frame
@@ -182,14 +182,21 @@ not.
 When the ring runs dry the pacer must still put a frame in the slot — a missed slot is
 exactly the stall the stagebox clicks on. Gap concealment is **on by default**
 (`--no-plc` turns it off) and repeats the last frame **under the next counter**
-(`tools/reac_repacer.c:686-699`). The verbatim repeat is deliberately not used: it
+(`pace_one`). The verbatim repeat is deliberately not used: it
 would reuse a counter, which the slave reads as 65535 lost frames.
 
-So under a sustained underrun the stagebox receives audio that the master never sent.
-That is the intended trade — a repeated 12-sample block is inaudible where a stalled
-cadence is not — but it means "the box is locked and clicking-free" is not by itself
-evidence that the link delivered every frame. The per-port `underrun` and `plc`
-counters in `ubus call reac_repacer get` are what tell you how often it happened.
+A repeat is for a gap, not for a source that has gone: the same 12 samples for ever are
+a steady tone. So the repeats get quieter over 200 packets (50 ms at 4000 frames/s),
+and every frame after them is silence, still one a slot under the next counter, so the
+stagebox stays locked and hears nothing. The first real frame goes out as it came. A
+control frame is never sent a second time: its repeat is an audio frame.
+
+So in a gap the stagebox receives audio that the master never sent. That is the
+intended trade — a repeated 12-sample block is inaudible where a stalled cadence is
+not — but it means "the box is locked and clicking-free" is not by itself evidence that
+the link delivered every frame. The per-port `underrun`, `plc` (repeats) and `silent`
+(silent frames) counters in `ubus call reac_repacer get` are what tell you how often it
+happened.
 
 ## Warm-start
 

@@ -149,6 +149,8 @@ static void test_gap_fades_to_silence(void)
 	CHK(broken == 0);                          /* and still one whole frame a slot */
 	CHK(g_sends == REPEATS + 5000);
 	CHK(s->n_underrun == REPEATS + 5000);
+	CHK(s->n_plc == REPEATS);                  /* repeats and silence are counted apart */
+	CHK(s->n_silent == 5000);
 }
 
 static void test_control_frame_is_not_repeated(void)

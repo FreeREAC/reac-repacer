@@ -65,9 +65,11 @@ Gap concealment (on by default, see
 .BR \-\-no\-plc )
 goes further and emits a frame that never arrived: on ring underrun the last frame is
 repeated under the next counter. A verbatim repeat is not used, because reusing a
-counter reads as 65535 lost frames at the slave. Under a sustained underrun the
-stagebox is therefore fed audio the master never sent, which is the intended trade but
-means an unclicking box is not by itself proof that the link delivered every frame.
+counter reads as 65535 lost frames at the slave. The repeats get quieter over 200
+packets, and the frames after them are silence, so a source that has gone leaves the
+stagebox locked and silent. In a gap the stagebox is therefore fed audio the master
+never sent, which is the intended trade but means an unclicking box is not by itself
+proof that the link delivered every frame.
 .PP
 At least one
 .B \-\-port

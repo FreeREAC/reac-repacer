@@ -150,3 +150,32 @@ void rp_mute(uint8_t *f, size_t n)
 	if (n > 18 && is_audio(f))
 		memset(f + 18, 0, n - 18);
 }
+
+void rp_conceal(uint8_t *f, size_t n, unsigned gain)
+{
+	if (n < 18)
+		return;
+	if (!is_audio(f)) {
+		f[16] = f[17] = 0;
+		memset(f + 18, 0, (n < REAC_AUDIO_OFFSET ? n : REAC_AUDIO_OFFSET) - 18);
+	}
+	if (gain >= RP_GAIN_ONE || n <= REAC_AUDIO_OFFSET)
+		return;
+	uint8_t *a = f + REAC_AUDIO_OFFSET;
+	int nch = rp_frame_channels((long)n);
+	if (nch < 0) {
+		memset(a, 0, n - REAC_AUDIO_OFFSET);
+		return;
+	}
+	if (gain == 0) {
+		memset(a, 0, (size_t)nch * REAC_UPSTREAM_BYTES_PER_CH);
+		return;
+	}
+	for (int ch = 0; ch < nch; ch++) {
+		int32_t v[REAC_SAMPLES_PER_PKT];
+		rp_slot_read(f, n, ch, v);
+		for (int s = 0; s < REAC_SAMPLES_PER_PKT; s++)
+			v[s] = (int32_t)((int64_t)v[s] * gain / RP_GAIN_ONE);
+		rp_slot_write(f, n, ch, v);
+	}
+}

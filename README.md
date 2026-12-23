@@ -26,7 +26,7 @@ relays whole L2 frames. It does touch two things in the header: it re-stamps the
 16-bit frame counter (bytes 14–15) so its own output is one monotonic sequence,
 and it reads bytes 16–17 to tell a control frame from an audio frame. With gap
 concealment on (the default) it also *synthesises* a frame on underrun, a repeat
-of the last one under the next counter. The VLAN trunk + gretap fabric is the separate
+of the last one under the next counter, quieter each time and silent after 200. The VLAN trunk + gretap fabric is the separate
 [reac-transport](https://github.com/FreeREAC/reac-transport) package; install
 both when the path crosses Wi-Fi.
 
