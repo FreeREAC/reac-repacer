@@ -219,7 +219,11 @@ detected at boot. A missing or stale file is tolerated — it just cold-starts.
   so the daemon's `SO_TXTIME` timestamps actually time egress (hardware launch-time on
   a capable NIC), instead of leaving frames at `sendmsg` time with scheduler wake
   jitter. `etf_delta_us` is the early-release window. This is the master-side fix
-  (below).
+  (below). Launch times are in `CLOCK_TAI`, which follows every set of the system clock.
+  Set forward (NTP, on a router without a battery clock), the frames of one lead are lost
+  and the cadence goes on; set back, the frames go past the queue, each at its deadline,
+  until the clock has caught up, and the frames of one lead leave late. Measured with a
+  software etf queue; a NIC that launches by its own clock needs that clock set as well.
 
 ## The directional AP/STA profile
 
