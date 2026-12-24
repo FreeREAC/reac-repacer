@@ -162,6 +162,10 @@ They need clang with libFuzzer (`clang compiler-rt` on Fedora), `llvm-cov`, `llv
 (`llvm`), git for the patches, and the static libc (`glibc-static`) for `fuzz-static`. The meson build is never
 touched: everything lands in `build-fuzz/`.
 
+`meson test` runs the same harnesses with no clang and no sanitizer, as `law-<harness>`: each over its corpus and 3000
+inputs made from it by a generator with a fixed state (`fuzz/made-inputs.c`). The input that breaks a property is left
+beside the test program, in `law-<harness>.input`.
+
 AddressSanitizer does not support a fully static executable, and libFuzzer's own runtime faults at startup under
 `-static`. `make fuzz-static` links the same harness sources and readers with `fuzz/standalone.c`, a driver that runs
 each file it is given through `LLVMFuzzerTestOneInput` once, into an executable with no library beyond libc: the build

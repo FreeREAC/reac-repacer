@@ -48,6 +48,19 @@ test_conf = executable('test-conf',
   install : false)
 test('conf-readers', test_conf)
 
+# The properties of fuzz/ hold in the ordinary run too: each harness over its corpus
+# and 3000 inputs made from it (fuzz/made-inputs.c), with no clang and no sanitizer.
+# gcc takes the harnesses' empty copy (no byte, no read) for an uninitialized one.
+law_args = ['-D_DEFAULT_SOURCE'] + cc.get_supported_arguments('-Wno-maybe-uninitialized')
+foreach h : ['wire', 'egress', 'lock', 'uci']
+  test('law-' + h, executable('law-' + h,
+      '../fuzz/fuzz_@0@.c'.format(h), '../fuzz/made-inputs.c',
+      c_args : law_args,
+      dependencies : [repace_dep, libreac_dep],
+      install : false),
+    args : [meson.project_source_root() / 'fuzz/corpus' / h, '3000'])
+endforeach
+
 # The router's launch-time queue goes with the setting that asked for it.
 test('etf-queue-goes-with-its-setting', find_program('sh'),
   args : [files('etf_queue.sh'), meson.project_source_root() / 'openwrt/files/reac-repacer.init'])
