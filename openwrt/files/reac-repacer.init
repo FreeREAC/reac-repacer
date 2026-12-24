@@ -73,6 +73,22 @@ wait_for_fabric() {
 	return 0
 }
 
+# A port under an ETF queue sends only the frames that carry a launch time and drops every
+# other one, the repacer's own included once `etf` is off. So the queue goes with the setting
+# that asked for it, and with the service: the ports it was put on are written down, and a
+# queue somebody else put there is left alone.
+ETF_PORTS=/var/run/reac-repacer.etf
+
+release_etf() {
+	local out
+	[ -f "$ETF_PORTS" ] || return 0
+	while read -r out; do
+		tc qdisc show dev "$out" root 2>/dev/null | grep -q '^qdisc etf ' \
+			&& tc qdisc del dev "$out" root 2>/dev/null
+	done < "$ETF_PORTS"
+	rm -f "$ETF_PORTS"
+}
+
 setup_etf() {
 	# Per-REAC-OUT ETF qdisc so the daemon's --etf (SCM_TXTIME) actually times
 	# egress instead of leaving frames at sendmsg-time with SCHED_FIFO wake jitter
@@ -93,13 +109,20 @@ setup_etf() {
 		ns=$((us * 1000))
 		tc qdisc del dev "$out" root 2>/dev/null
 		tc qdisc add dev "$out" root etf clockid CLOCK_TAI delta "$ns" offload 2>/dev/null \
-			|| tc qdisc add dev "$out" root etf clockid CLOCK_TAI delta "$ns" 2>/dev/null
+			|| tc qdisc add dev "$out" root etf clockid CLOCK_TAI delta "$ns" 2>/dev/null \
+			|| return 0
+		echo "$out" >> "$ETF_PORTS"
 	}
 	config_list_foreach main port etf_one
 }
 
+stop_service() {
+	release_etf
+}
+
 start_service() {
 	local enabled
+	release_etf
 	config_load reac-repacer
 	config_get_bool enabled main enabled 1
 	[ "$enabled" = "1" ] || return 0

@@ -48,6 +48,10 @@ test_conf = executable('test-conf',
   install : false)
 test('conf-readers', test_conf)
 
+# The router's launch-time queue goes with the setting that asked for it.
+test('etf-queue-goes-with-its-setting', find_program('sh'),
+  args : [files('etf_queue.sh'), meson.project_source_root() / 'openwrt/files/reac-repacer.init'])
+
 # The README carries pitch + install; the build steps live in BUILDING.md.
 readme_no_build = files('readme_no_build.py')
 test('readme-no-build-command', python3,
