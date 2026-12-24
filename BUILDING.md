@@ -40,6 +40,9 @@ as a meson subproject. The tests cover the frame geometry and pin the bytes the
 inject paths write against a golden fixture; the relay path is exercised on the
 rig, not here.
 
+`tests/on-installed-libreac.sh` does the same for CI, on the libreac that is installed and on no other.
+The CI of libreac runs it on the packages of each change there, before the change is merged.
+
 ## Fuzzing
 
     make fuzz-libreac && make fuzz && make fuzz-records
