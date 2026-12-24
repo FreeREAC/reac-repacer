@@ -3,6 +3,7 @@ name: meson-tests
 # The unit tests of tests/ (inject, frame geometry, config readers, and the README and version checks), which no
 # other workflow ran: fuzz.yml builds only fuzz/. Every push to main and every pull request. libreac is fetched by
 # subprojects/libreac.wrap at its main, so a libreac change that breaks a claim made here is a red run here.
+# tests/on-installed-libreac.sh is the entrance the CI of libreac calls too, on the packages of a change not yet merged.
 
 on:
   pull_request:
@@ -20,18 +21,13 @@ jobs:
     container:
       image: fedora:45
     steps:
-      - name: Install the build dependencies
-        run: |
-          dnf install -y --setopt=install_weak_deps=False --setopt=retries=10 git gcc meson ninja-build python3
+      - name: Install git
+        run: dnf install -y --setopt=install_weak_deps=False --setopt=retries=10 git
 
       - uses: actions/checkout@v4
 
       - name: Build and test
-        run: |
-          set -euo pipefail
-          meson setup build
-          meson compile -C build
-          meson test -C build --print-errorlogs
+        run: tests/on-installed-libreac.sh
 
   pr-fixes-issue:
     if: github.event_name == 'pull_request'
