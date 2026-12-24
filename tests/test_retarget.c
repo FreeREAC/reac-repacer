@@ -14,6 +14,10 @@
  *     -ppm * 1e-6 slots) lands the occupancy on the new target;
  *   - an unchanged depth arms no walk.
  *
+ * And the ring's ceiling, where a frame is dropped: with the wired clock it is twice the
+ * depth, so a deeper ring keeps room for a burst, and a shallower one drops nothing of what
+ * it still holds.
+ *
  * Moved here from reac-aes67's tests/test_repacer_retarget.c, which asserted the same
  * four properties on a hand copy of this function and so passed whatever this code did.
  */
@@ -81,6 +85,21 @@ int main(void)
 	CHK(w.new_pf == 200);
 	CHK(w.ppm == 0.0);
 	CHK(w.ticks == 0);
+
+	/* 30 ms at 96 kHz, and what was asked for is 60 ms, then 10 ms */
+	n_streams = 2;
+	g_clock_local = 1;
+	for (int i = 0; i < n_streams; i++) stream_resize(&streams[i], P96K, 240);
+	CHK(streams[0].occ_cap == 480);
+	w = retarget(240, 60);
+	CHK(w.new_pf == 480);
+	CHK(streams[0].occ_cap == 960 && streams[1].occ_cap == 960);
+	w = retarget(480, 10);
+	CHK(w.new_pf == 80);
+	CHK(streams[0].occ_cap >= 480 && streams[1].occ_cap >= 480);
+	w = retarget(80, 1000);                /* more than the ring holds */
+	CHK(w.new_pf < streams[0].occ_cap && streams[0].occ_cap <= RING_SZ - 64);
+	CHK(w.new_pf + 240 <= streams[0].occ_cap || streams[0].occ_cap == RING_SZ - 64);
 
 	printf("test_retarget: %d failures\n", fails);
 	return fails ? 1 : 0;
