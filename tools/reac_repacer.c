@@ -143,7 +143,7 @@ static volatile sig_atomic_t reconf_gen = 0;         /* bumped on each staged re
 static int g_bcast_only, g_bypass, g_ctrl_bypass, g_auto_rate = 1;
 static int g_etf, g_etf_lead_ns = 4000000;   /* --etf: emit via SCM_TXTIME; loose presubmit lead (ns) */
 static long long g_cur_txtime;               /* this tick's ETF txtime (TAI ns); 0 => send immediately */
-static long long g_tai_off;                  /* CLOCK_TAI - CLOCK_MONOTONIC (ns); sch_etf wants TAI */
+static long long g_tai_off;                  /* CLOCK_TAI - CLOCK_MONOTONIC (ns), followed in slot_wait */
 
 /* tx: emit one frame on a PACKET socket. With --etf, stamp SCM_TXTIME = g_cur_txtime so the
  * kernel sch_etf qdisc releases it at exactly that instant (hardware-timer precision, no
@@ -528,6 +528,64 @@ static void *ds_pacer(void *arg) {
 		g_ds_tns = ns_now();
 	}
 	return NULL;
+}
+
+/* ---- when a slot leaves ------------------------------------------------------------
+ *
+ * THE SYSTEM CLOCK IS SET. Launch times are in CLOCK_TAI, which follows every set of the
+ * system clock (a slew moves CLOCK_MONOTONIC as well and changes nothing here), and sch_etf
+ * refuses a launch time that has passed or that is earlier than the last one it released. A
+ * router without a battery clock starts with a wrong time and is set forward by NTP once
+ * its network is up: with the offset of the start, nothing would leave it after that.
+ *
+ *   forward  the offset is read again in every slot; the frames of one lead, which are in
+ *            the queue, have expired and are lost
+ *   back     every new launch time is earlier than those in the queue, so the frames go
+ *            past it, each at its deadline, until the clock has caught up. The frames of one
+ *            lead are late: they leave the queue then, once, among the new ones. */
+#define TAI_SET_NS   50000LL     /* a smaller difference is the noise of two readings */
+#define TAI_READ_NS  20000LL     /* a reading that took longer was interrupted */
+static long long g_etf_last;     /* the latest launch time handed down */
+static int g_etf_past;           /* the frames go past the queue */
+
+/* CLOCK_TAI - CLOCK_MONOTONIC now; 0 when the reading was interrupted. */
+static int tai_offset(long long *off) {
+	struct timespec ta;
+	long long a = ns_now();
+	clock_gettime(CLOCK_TAI, &ta);
+	long long b = ns_now();
+	*off = ta.tv_sec * 1000000000LL + ta.tv_nsec - (a + b) / 2;
+	return b - a <= TAI_READ_NS;
+}
+
+static void slot_clock_start(void) {
+	for (int i = 0; i < 10 && !tai_offset(&g_tai_off); i++) ;
+	g_etf_last = 0;
+}
+
+/* Sleep until this slot's frames are to be handed down. Returns the launch time they carry
+ * (CLOCK_TAI), or 0 when they leave at once. */
+static long long slot_wait(long long deadline, const struct stream *s, int n) {
+	long long wake = deadline, launch = 0, off;
+	if (g_etf) {
+		if (tai_offset(&off) && llabs(off - g_tai_off) > TAI_SET_NS) {
+			fprintf(stderr, "repacer: the system clock was set %s by %.3f s\n",
+			        off < g_tai_off ? "back" : "forward", (double)llabs(off - g_tai_off) / 1e9);
+			g_tai_off = off;
+		}
+		int past = deadline + g_tai_off <= g_etf_last;
+		if (past != g_etf_past) {
+			for (int i = 0; i < n; i++) setsockopt(s[i].OUT.fd, SOL_PACKET, PACKET_QDISC_BYPASS, &past, sizeof past);
+			g_etf_past = past;
+		}
+		if (!past) {
+			launch = g_etf_last = deadline + g_tai_off;
+			wake = deadline - g_etf_lead_ns;     /* wake loose: the kernel times the egress */
+		}
+	}
+	struct timespec d = { wake / 1000000000LL, wake % 1000000000LL };
+	clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &d, NULL);
+	return launch;
 }
 
 static long nearest_std_pps(double pps) {
@@ -1402,8 +1460,7 @@ int main(int argc, char **argv) {
 	        eq_floor, (int)((long long)eq_floor * period_ns / 1000000));
 
 	long long deadline = ns_now() + period_ns; double period = (double)period_ns;
-	if (g_etf) { struct timespec ta, tm; clock_gettime(CLOCK_TAI, &ta); clock_gettime(CLOCK_MONOTONIC, &tm);
-	            g_tai_off = (ta.tv_sec - tm.tv_sec) * 1000000000LL + (ta.tv_nsec - tm.tv_nsec); }
+	slot_clock_start();
 	long long last = ns_now();
 	/* wired-clock state (--clock-source local): base_per is the emit base period as a DOUBLE
 	 * (sub-ns rate resolution: 1 ns of period at 96 k is 8 ppm -- integer ns alone quantizes the
@@ -1464,10 +1521,7 @@ int main(int argc, char **argv) {
 	int applied_uci_gen = uci_reconf_gen;
 
 	while (running) {
-		long long wake = g_etf ? deadline - g_etf_lead_ns : deadline;   /* ETF: wake loose, kernel times the egress */
-		struct timespec d = { wake / 1000000000LL, wake % 1000000000LL };
-		clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &d, NULL);
-		g_cur_txtime = g_etf ? deadline + g_tai_off : 0;
+		g_cur_txtime = slot_wait(deadline, streams, n_streams);
 
 		/* emit every port on this shared tick. Pre eq_done shallow ports DEFER to the common
 		 * floor; post eq_done a late/idle hot-joiner gates on the peers' live running depth so it

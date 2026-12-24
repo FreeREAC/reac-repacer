@@ -179,7 +179,8 @@ re-lock is not audible. Default 250.
 .B \-\-etf
 Time egress with the kernel's SO_TXTIME / sch_etf rather than leaving frames at
 sendmsg time with SCHED_FIFO wake jitter. Needs the etf qdisc on the OUT port, which
-the init installs on the AP side. Default off.
+the init installs on the AP side. A set of the system clock costs the frames of one lead
+(\fB\-\-etf\-lead\-ms\fR), not the cadence. Default off.
 .TP
 .BI \-\-etf\-lead\-ms " N"
 How far ahead of the target egress instant the pacer submits the frame to the kernel.
